@@ -1,0 +1,1 @@
+DOMAIN = "maestro_thermostat"

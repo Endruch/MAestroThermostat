@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MAestro Thermostat",
+        "description": "Adds the MAestro Thermostat card and badge to Home Assistant. No settings needed."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MAestro Thermostat",
+        "description": "Found {thermostats} thermostats. Settings made directly in a card always win.",
+        "data": {
+          "thermostat_theme": "Default color palette of the thermostat",
+          "thermostats": "Thermostats in the thermostat list"
+        },
+        "data_description": {
+          "thermostats": "Shown in the thermostat's list of other thermostats. Nothing ticked = all thermostats."
+        }
+      }
+    }
+  },
+  "selector": {
+    "theme": {
+      "options": {
+        "night_sage": "01 Night Sage",
+        "velvet_lilac": "02 Velvet Lilac",
+        "blue_hour": "03 Blue Hour",
+        "dusty_rose": "04 Dusty Rose",
+        "warm_taupe": "05 Warm Taupe",
+        "milk_sage": "06 Milk Sage",
+        "lilac_mist": "07 Lilac Mist",
+        "cloud_blue": "08 Cloud Blue",
+        "peach_veil": "09 Peach Veil",
+        "rose_milk": "10 Rose Milk",
+        "deep_lagoon": "11 Deep Lagoon",
+        "plum_haze": "12 Plum Haze",
+        "apricot_dusk": "13 Apricot Dusk",
+        "pistachio_cream": "14 Pistachio Cream",
+        "pearl_linen": "15 Pearl Linen"
+      }
+    }
+  }
+}

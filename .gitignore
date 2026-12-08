@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.pyc
+dev/
+dist/
+scripts/
+*.pdf
+/*.png
+/*.txt
