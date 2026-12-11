@@ -1,8 +1,8 @@
-import { svg, openPopup, loadSettings, withSettings } from '../core/maestro-core.js?v=2026.12.0';
-import { TP, modeInfo } from './const.js?v=2026.12.0-0f5a7ee4';
-import { T_BADGE_STYLE } from './styles.js?v=2026.12.0-0f5a7ee4';
-import { themeFor, thermoModel, fmtT, targetText } from './model.js?v=2026.12.0-0f5a7ee4';
-import { MaestroThermostatCard } from './card.js?v=2026.12.0-0f5a7ee4';
+import { svg, openPopup, loadSettings, withSettings } from '../core/maestro-core.js?v=2026.12.1';
+import { TP, modeInfo } from './const.js?v=2026.12.1-95651869';
+import { T_BADGE_STYLE } from './styles.js?v=2026.12.1-95651869';
+import { themeFor, thermoModel, fmtT, targetText } from './model.js?v=2026.12.1-95651869';
+import { MaestroThermostatCard } from './card.js?v=2026.12.1-95651869';
 
 class MaestroThermostatBadge extends HTMLElement {
   constructor() { super(); this.attachShadow({ mode: 'open' }); }
@@ -23,7 +23,6 @@ class MaestroThermostatBadge extends HTMLElement {
     this._b.onclick = () => this._openPopup();
     if (this._hass) this._update();
   }
-  // shared MAestro settings changed: apply them without a page reload
   _settingsChanged(st) { this._settings = st; if (this._raw) this._configure(); }
 
   set hass(h) {

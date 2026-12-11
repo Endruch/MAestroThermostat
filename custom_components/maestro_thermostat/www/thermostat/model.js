@@ -1,4 +1,5 @@
-import { MODE_HUE, paletteOf, resolveTheme, modeTheme } from '../core/maestro-core.js?v=2026.12.0';
+import { MODE_HUE, paletteOf, resolveTheme, modeTheme } from '../core/maestro-core.js?v=2026.12.1';
+import { CARD_MODES } from './const.js?v=2026.12.1-95651869';
 
 const byMode = (c) => c.color_by_mode !== false;
 
@@ -7,10 +8,11 @@ const themeFor = (c, mode) => {
   return { key, th: () => (byMode(c) ? modeTheme(c, MODE_HUE[mode] ? mode : 'off') : resolveTheme(c)) };
 };
 
-// a thermostat made by the MAestro integration: sensors and windows come from its settings
-const isMaestro = (hass, id) => hass?.entities?.[id]?.platform === 'maestro_thermostat' || hass?.states?.[id]?.attributes?.heat_target !== undefined;
-
 const isF = (u) => /F/i.test(u || '');
+
+const q4 = (v) => Math.round(v * 1e4) / 1e4;
+
+const fin = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 
 const convT = (v, from, to) => (v == null || Number.isNaN(+v) || isF(from) === isF(to) ? v : isF(to) ? +v * 9 / 5 + 32 : (+v - 32) * 5 / 9);
 
@@ -18,50 +20,49 @@ const haUnit = (hass) => hass?.config?.unit_system?.temperature || '°C';
 
 const dispUnit = (hass, c) => (c.unit === 'C' ? '°C' : c.unit === 'F' ? '°F' : haUnit(hass));
 
-// Home Assistant shows climate temperatures in whole °F (tenths in °C) unless the thermostat steps finer:
-// display value -> the value Home Assistant will actually keep and show back
 const toHa = (hass, c, v) => {
   if (v == null) return v;
   const h = convT(v, dispUnit(hass, c), haUnit(hass));
   const st = +hass?.states?.[c.entity]?.attributes?.target_temp_step;
-  return isF(haUnit(hass)) && !(st > 0 && st < 1) ? Math.round(h) : Math.round(h * 10) / 10;
+  const qs = st > 0 ? st : isF(haUnit(hass)) ? 1 : 0.1;
+  return q4(Math.round(h / qs) * qs);
 };
-const fromHa = (hass, c, v) => (v == null ? v : Math.round(convT(v, haUnit(hass), dispUnit(hass, c)) * 10) / 10);
 
-// a refused service call (device offline, eco …): Home Assistant already shows its toast, just don't leave it unhandled
+const conv = (v, from, to) => (v == null ? v : isF(from) === isF(to) ? +v : Math.round(convT(v, from, to) * 10) / 10);
+
+const fromHa = (hass, c, v) => conv(v, haUnit(hass), dispUnit(hass, c));
+
 const quietErr = () => {};
 
 function thermoModel(hass, c) {
   const m = thermoModelRaw(hass, c);
   const from = m.targetUnit || haUnit(hass), to = dispUnit(hass, c);
-  const cv = (v) => (v == null ? v : Math.round(convT(v, from, to) * 10) / 10);
+  const cv = (v) => conv(v, from, to);
   const tg = {};
   for (const k of Object.keys(m.target || {})) tg[k] = cv(m.target[k]);
-  const conv = isF(from) !== isF(to);
-  return { ...m, cur: m.curRaw != null ? Math.round(convT(m.curRaw, m.curUnit || from, to) * 10) / 10 : null, target: tg, own: { heat: cv(m.own.heat), cool: cv(m.own.cool) },
-    min: cv(m.min), max: cv(m.max), step: +c.step > 0 ? +c.step : conv ? (isF(to) ? 1 : 0.5) : m.step, unit: to };
+  const cross = isF(from) !== isF(to);
+  return { ...m, cur: m.curRaw != null ? Math.round(convT(m.curRaw, m.curUnit || from, to) * 10) / 10 : null, target: tg,
+    min: cv(m.min), max: cv(m.max), step: +c.step > 0 ? +c.step : cross ? (isF(to) ? 1 : 0.5) : m.step, unit: to };
 }
 
 function thermoModelRaw(hass, c) {
   const S = (id) => (id ? hass?.states?.[id] : undefined);
   const winIds = [...(Array.isArray(c.window_entities) ? c.window_entities : []), ...(c.window_entity ? [c.window_entity] : [])];
   const openWins = winIds.filter((id) => ['on', 'open', 'opening', 'true'].includes(String(S(id)?.state))).map((id) => S(id)?.attributes.friendly_name || id);
-  // a MAestro thermostat watches its own windows (set in the integration): use its list
-  const own = S(c.entity)?.attributes?.open_windows;
-  const windowOpen = openWins.length ? openWins : (!winIds.length && Array.isArray(own) && own.length ? own : null);
+  const windowOpen = openWins.length ? openWins : null;
   const num = (id) => { const v = parseFloat(S(id)?.state); return Number.isNaN(v) ? null : v; };
   const unit = haUnit(hass);
   const allowed = Array.isArray(c.modes) && c.modes.length ? c.modes : null;
-  const keep = (m) => m !== 'dry' && (m === 'off' || !allowed || allowed.includes(m) || (m === 'auto' && allowed.includes('heat_cool')));
+  const keep = (m) => CARD_MODES.includes(m) && (m === 'off' || !allowed || allowed.includes(m) || (m === 'auto' && allowed.includes('heat_cool')));
   const st = S(c.entity);
-  if (!st) return { ok: false, unit, modes: [], target: {}, own: {}, fanModes: [] };
+  if (!st) return { ok: false, unit, modes: [], target: {}, fanModes: [] };
   const a = st.attributes;
   const sensorCur = c.temperature_entity ? num(c.temperature_entity) : null;
   const cur = sensorCur ?? a.current_temperature;
   const curUnit = sensorCur != null ? S(c.temperature_entity)?.attributes.unit_of_measurement : unit;
   const hum = (c.humidity_entity && num(c.humidity_entity)) ?? a.current_humidity ?? null;
-  const target = a.temperature != null ? { t: +a.temperature }
-    : (a.target_temp_low != null || a.target_temp_high != null) ? { low: +a.target_temp_low, high: +a.target_temp_high } : {};
+  const t = fin(a.temperature), low = fin(a.target_temp_low), high = fin(a.target_temp_high);
+  const target = t != null ? { t } : low != null && high != null ? { low, high } : {};
   const vf = virtualFan(a);
   const modes = [...(a.hvac_modes || ['off', 'heat', 'cool']), ...(vf ? ['fan_only'] : [])].filter(keep);
   const mode = vf && st.state === 'off' && a.fan_mode === 'on' ? 'fan_only' : st.state;
@@ -71,8 +72,6 @@ function thermoModelRaw(hass, c) {
     curRaw: cur, curUnit, hum, target, step: +a.target_temp_step || (unit.includes('F') ? 1 : 0.5), min: a.min_temp ?? 5, max: a.max_temp ?? 35,
     action: mode === 'fan_only' && a.hvac_action === 'off' ? 'fan' : a.hvac_action, fanModes, fanMode: a.fan_mode, unit, windowOpen,
     preset: a.preset_mode && a.preset_mode !== 'none' ? a.preset_mode : null, virtualFan: vf,
-    // thermostats that keep their own heat and cool targets (MAestro thermostat) expose them
-    own: { heat: a.heat_target ?? null, cool: a.cool_target ?? null },
   };
 }
 
@@ -125,4 +124,4 @@ const fmtT = (v) => (v == null || Number.isNaN(+v) ? '--' : (Math.round(+v * 10)
 
 const targetText = (tg) => (tg.t != null ? fmtT(tg.t) : tg.low != null || tg.high != null ? `${fmtT(tg.low)}–${fmtT(tg.high)}` : '--');
 
-export { isMaestro, themeFor, convT, haUnit, dispUnit, toHa, fromHa, quietErr, thermoModel, thermoSetMode, thermoSetTarget, fmtT, targetText };
+export { themeFor, convT, conv, q4, haUnit, dispUnit, toHa, fromHa, quietErr, thermoModel, thermoSetMode, thermoSetTarget, fmtT, targetText };

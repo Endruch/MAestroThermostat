@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import voluptuous as vol
@@ -21,7 +22,7 @@ LEGACY_KEY = "maestro_cards.thermostat_targets"
 def async_register_thermostat(hass: HomeAssistant) -> None:
     if hass.data.get(f"{DOMAIN}_thermostat"):
         return
-    hass.data[f"{DOMAIN}_thermostat"] = {"store": Store(hass, 1, STORE_KEY), "data": None}
+    hass.data[f"{DOMAIN}_thermostat"] = {"store": Store(hass, 1, STORE_KEY), "data": None, "lock": asyncio.Lock()}
     websocket_api.async_register_command(hass, ws_targets)
     websocket_api.async_register_command(hass, ws_targets_set)
 
@@ -34,12 +35,14 @@ def _check(connection: websocket_api.ActiveConnection, entity_id: str, policy: s
 async def _data(hass: HomeAssistant) -> dict[str, dict[str, float]]:
     slot = hass.data[f"{DOMAIN}_thermostat"]
     if slot["data"] is None:
-        data = await slot["store"].async_load()
-        if data is None:
-            data = await Store(hass, 1, LEGACY_KEY).async_load() or {}
-            if data:
-                await slot["store"].async_save(data)
-        slot["data"] = data
+        async with slot["lock"]:
+            if slot["data"] is None:
+                data = await slot["store"].async_load()
+                if data is None:
+                    data = await Store(hass, 1, LEGACY_KEY).async_load() or {}
+                    if data:
+                        await slot["store"].async_save(data)
+                slot["data"] = data
     return slot["data"]
 
 

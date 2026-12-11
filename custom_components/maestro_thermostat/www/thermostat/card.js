@@ -1,7 +1,7 @@
-import { P, svg, clamp, esc, STYLE, withAlpha, loadSettings, withSettings } from '../core/maestro-core.js?v=2026.12.0';
-import { TP, THERMOS_SVG, modeInfo } from './const.js?v=2026.12.0-0f5a7ee4';
-import { T_STYLE } from './styles.js?v=2026.12.0-0f5a7ee4';
-import { themeFor, convT, haUnit, dispUnit, toHa, fromHa, quietErr, thermoModel, thermoSetMode, thermoSetTarget, fmtT, targetText } from './model.js?v=2026.12.0-0f5a7ee4';
+import { P, svg, clamp, esc, STYLE, withAlpha, loadSettings, withSettings } from '../core/maestro-core.js?v=2026.12.1';
+import { TP, THERMOS_SVG, CARD_MODES, modeInfo } from './const.js?v=2026.12.1-95651869';
+import { T_STYLE } from './styles.js?v=2026.12.1-95651869';
+import { themeFor, convT, conv, q4, haUnit, dispUnit, toHa, fromHa, quietErr, thermoModel, thermoSetMode, thermoSetTarget, fmtT, targetText } from './model.js?v=2026.12.1-95651869';
 
 class MaestroThermostatCard extends HTMLElement {
   constructor() {
@@ -10,6 +10,26 @@ class MaestroThermostatCard extends HTMLElement {
     this._panel = null;
     this._hist = { temp: [], hum: [] };
     this._metric = 'temp';
+    this._gen = 0;
+    this._jobs = new Map();
+  }
+
+  _defer(key, ms, run) {
+    clearTimeout(this._jobs.get(key)?.t);
+    this._jobs.set(key, { run, t: setTimeout(() => { this._jobs.delete(key); run(); }, ms) });
+  }
+
+  _flushJobs() {
+    const jobs = [...this._jobs.values()];
+    this._jobs.clear();
+    for (const j of jobs) { clearTimeout(j.t); j.run(); }
+  }
+
+  _resetEdit() {
+    clearTimeout(this._showT);
+    this._showT = null;
+    this._pending = null;
+    this._showTarget = false;
   }
 
   _setMetric(m) {
@@ -33,6 +53,10 @@ class MaestroThermostatCard extends HTMLElement {
   }
 
   _configure() {
+    this._flushJobs();
+    this._resetEdit();
+    this._gen++;
+    this._hist = { temp: [], hum: [] };
     this._config = { hours: 24, show_multiroom: true, ...withSettings(this._raw, this._settings, 'thermostat') };
     this._themeKey = null;
     this._remember = null;
@@ -42,7 +66,6 @@ class MaestroThermostatCard extends HTMLElement {
     if (this._hass) { this._update(); this._targetsAsked = true; this._loadTargets(); }
   }
 
-  // shared MAestro settings changed: apply them without a page reload
   _settingsChanged(st) { this._settings = st; if (this._raw) this._configure(); }
 
   set hass(h) {
@@ -60,7 +83,7 @@ class MaestroThermostatCard extends HTMLElement {
   getCardSize() { return 3; }
   getGridOptions() { return { columns: 'full', rows: 'auto', min_columns: 12, min_rows: 3 }; }
   connectedCallback() { this._observe(); }
-  disconnectedCallback() { this._ro?.disconnect(); this._watchOutside(false); }
+  disconnectedCallback() { this._ro?.disconnect(); this._watchOutside(false); this._flushJobs(); this._resetEdit(); }
 
   _observe() {
     this._ro?.disconnect();
@@ -193,8 +216,7 @@ class MaestroThermostatCard extends HTMLElement {
     } else {
       e.val.textContent = fmtT(m.cur);
       e.label.classList.remove('set');
-      // what the thermostat is doing right now, like Nest: Heating / Cooling / Fan in the mode's color
-      const act = { heating: ['Heating', 'peach'], cooling: ['Cooling', 'blue'], fan: ['Fan', 'mint'], drying: ['Drying', 'sand'] }[m.action];
+      const act = { heating: ['Heating', 'peach'], cooling: ['Cooling', 'blue'], fan: ['Fan', 'mint'] }[m.action];
       e.label.textContent = act ? act[0] : '';
       e.label.classList.toggle('act', !!act);
       if (act) e.label.style.setProperty('--t-act', `var(--mmp-a-${act[1]})`);
@@ -204,12 +226,9 @@ class MaestroThermostatCard extends HTMLElement {
     if (winTxt !== this._winTxt) { this._winTxt = winTxt; e.winbar.hidden = !winTxt; e.winbar.title = winTxt; this._placeWin(); requestAnimationFrame(() => requestAnimationFrame(() => this._placeWin())); setTimeout(() => this._placeWin(), 400); }
     e.offVal.textContent = fmtT(m.cur);
     e.offLbl.textContent = m.mode === 'unavailable' ? mi.label : '';
-    const rem = { ...(this._remember || {}) };
-    if (m.own.heat != null) rem.heat = m.own.heat;
-    if (m.own.cool != null) rem.cool = m.own.cool;
+    const rem = this._remember || {};
     const heatVal = range ? tg.low : m.mode === 'heat' ? tg.t : rem.heat;
     const coolVal = range ? tg.high : m.mode === 'cool' ? tg.t : rem.cool;
-    // the heat / cool edge buttons only in Heat / Cool (auto), where they pick which edge − / + moves
     const showLo = range;
     const showHi = range;
     const showEdges = showLo || showHi;
@@ -250,13 +269,14 @@ class MaestroThermostatCard extends HTMLElement {
     if (!this._hass?.config?.components?.includes('maestro_thermostat')) return;
     const id = this._config.entity;
     if (!id) return;
+    const gen = this._gen;
     try {
       const r = await this._hass.callWS({ type: 'maestro_thermostat/thermostat/targets', entity_id: id });
+      if (gen !== this._gen) return;
       const from = this._targetUnit(), to = dispUnit(this._hass, this._config);
-      const cv = (v) => (v == null ? v : Math.round(convT(v, from, to) * 10) / 10);
-      this._remember = { heat: cv(r.heat), cool: cv(r.cool) };
+      this._remember = { heat: conv(r.heat, from, to), cool: conv(r.cool, from, to) };
       this._update();
-    } catch (_) { /* older integration: no memory */ }
+    } catch (_) {}
   }
 
   _rememberTarget(m, tg) {
@@ -271,12 +291,10 @@ class MaestroThermostatCard extends HTMLElement {
     (this._remember ||= {})[mode] = t;
     if (!this._hass?.config?.components?.includes('maestro_thermostat')) return;
     const id = this._config.entity;
-    const v = Math.round(convT(t, dispUnit(this._hass, this._config), this._targetUnit()) * 10) / 10;
+    const v = q4(convT(t, dispUnit(this._hass, this._config), this._targetUnit()));
     this._hass.callWS({ type: 'maestro_thermostat/thermostat/targets/set', entity_id: id, mode, temperature: v }).catch(() => {});
   }
 
-  // cooling never aims above the heating target, heating never below the cooling target:
-  // moving one past the other takes the other along
   _pushOther(mode, t) {
     const rem = this._remember || {};
     if (mode === 'heat' && rem.cool != null && t < rem.cool) this._saveTarget('cool', t);
@@ -293,12 +311,10 @@ class MaestroThermostatCard extends HTMLElement {
   async _switchMode(mode) {
     const c = this._config, m = this._model(), t = (this._remember || {})[mode];
     try {
-      // a preset (eco …) owns the target: only change the mode
       if (!['heat', 'cool'].includes(mode) || t == null || m.preset) { await thermoSetMode(this._hass, c, mode); return; }
-      // leaving the fan-only state of a thermostat without that mode also turns its fan off
       if (m.virtualFan && m.mode === 'fan_only') await thermoSetMode(this._hass, c, mode);
       await this._hass.callService('climate', 'set_temperature', { entity_id: c.entity, hvac_mode: mode, temperature: toHa(this._hass, c, t) });
-    } catch (_) { /* toast shown by Home Assistant */ }
+    } catch (_) {}
   }
 
   _adjust(dir) {
@@ -306,13 +322,11 @@ class MaestroThermostatCard extends HTMLElement {
     if (!m.ok || m.mode === 'off' || m.mode === 'unavailable') return;
     const hass = this._hass, c = this._config;
     const cur = this._pending || m.target;
-    const lim = (v) => Math.round(clamp(v, m.min, m.max) * 10) / 10;
-    // what Home Assistant will keep: whole °F when it runs in °F, even if the card shows °C
+    const lim = (v) => q4(clamp(v, m.min, m.max));
     const snap = (v) => lim(fromHa(hass, c, toHa(hass, c, v)));
-    // one step; more if Home Assistant would round it back to the value it already has
     const r = (v) => {
       let nv = v;
-      for (let k = 1; k <= 5; k++) {
+      for (let k = 1; k <= 50; k++) {
         nv = lim(Math.round((v + dir * k * m.step) / m.step) * m.step);
         if (toHa(hass, c, nv) !== toHa(hass, c, v)) break;
       }
@@ -323,7 +337,6 @@ class MaestroThermostatCard extends HTMLElement {
       if (['heat', 'cool'].includes(m.mode) && !m.preset) this._pushOther(m.mode, this._pending.t);
     }
     else if (cur.low != null || cur.high != null) {
-      // the moved edge pushes the other one so the range keeps its gap
       const gap = m.step * 2 - 0.05;
       let { low, high } = cur;
       if (this._edge === 'high') {
@@ -340,14 +353,14 @@ class MaestroThermostatCard extends HTMLElement {
     if (!this._pending) return;
     this._showTarget = true;
     this._update();
-    clearTimeout(this._sendT);
-    this._sendT = setTimeout(() => {
-      if (!this._pending) return;
-      thermoSetTarget(hass, c, this._pending).catch(() => {
-        clearTimeout(this._showT);
-        this._showTarget = false; this._pending = null; this._update();
+    const gen = this._gen, target = this._pending;
+    this._defer('main', 700, () => {
+      thermoSetTarget(hass, c, target).catch(() => {
+        if (gen !== this._gen) return;
+        this._resetEdit();
+        this._update();
       });
-    }, 700);
+    });
     clearTimeout(this._showT);
     this._showT = setTimeout(() => { this._showTarget = false; this._pending = null; this._update(); }, 2500);
   }
@@ -372,21 +385,21 @@ class MaestroThermostatCard extends HTMLElement {
   async _loadHistory() {
     if (!this._hass) return;
     this._histAt = Date.now();
+    const gen = this._gen;
     const c = this._config;
     const m = this._model();
     const to = dispUnit(this._hass, c);
-    try {
-      const sensor = c.temperature_entity;
-      const temp = sensor ? await this._fetchSeries(sensor) : (c.entity ? await this._fetchSeries(c.entity, 'current_temperature') : []);
-      const srcUnit = sensor ? this._state(sensor)?.attributes.unit_of_measurement : haUnit(this._hass);
-      this._hist.temp = temp.map((p) => ({ t: p.t, v: convT(p.v, srcUnit, to) }));
-      if (m.cur != null) this._hist.temp.push({ t: Date.now(), v: +m.cur });
-    } catch (_) { this._hist.temp = []; }
-    try {
-      const hs = c.humidity_entity;
-      this._hist.hum = hs ? await this._fetchSeries(hs) : (c.entity && m.hum != null ? await this._fetchSeries(c.entity, 'current_humidity') : []);
-      if (m.hum != null) this._hist.hum.push({ t: Date.now(), v: +m.hum });
-    } catch (_) { this._hist.hum = []; }
+    const sensor = c.temperature_entity, hs = c.humidity_entity;
+    const srcUnit = sensor ? this._state(sensor)?.attributes.unit_of_measurement : haUnit(this._hass);
+    const [temp, hum] = await Promise.all([
+      (sensor ? this._fetchSeries(sensor) : c.entity ? this._fetchSeries(c.entity, 'current_temperature') : Promise.resolve([]))
+        .then((pts) => pts.map((p) => ({ t: p.t, v: convT(p.v, srcUnit, to) }))).catch(() => []),
+      (hs ? this._fetchSeries(hs) : c.entity && m.hum != null ? this._fetchSeries(c.entity, 'current_humidity') : Promise.resolve([])).catch(() => []),
+    ]);
+    if (gen !== this._gen) return;
+    if (m.cur != null) temp.push({ t: Date.now(), v: +m.cur });
+    if (m.hum != null) hum.push({ t: Date.now(), v: +m.hum });
+    this._hist = { temp, hum };
     this._drawGraph();
   }
 
@@ -504,7 +517,6 @@ class MaestroThermostatCard extends HTMLElement {
   _thermostats() {
     const main = this._config.entity;
     if (Array.isArray(this._config.thermostats) && this._config.thermostats.length) {
-      // the card's own thermostat always leads the list, even if the shared list was saved before it existed
       return [main, ...this._config.thermostats.filter((id) => id !== main)].filter((id) => this._state(id));
     }
     return Object.keys(this._hass.states).filter((id) => id.startsWith('climate.') && (id === main || !['unavailable', 'unknown'].includes(this._hass.states[id].state)) && !this._hass.entities?.[id]?.hidden)
@@ -529,7 +541,7 @@ class MaestroThermostatCard extends HTMLElement {
         b.onclick = () => {
           const st = this._state(id); if (!st) return;
           const a = st.attributes; const step = +a.target_temp_step || 0.5;
-          const lim = (v) => Math.round(clamp(v, a.min_temp ?? 5, a.max_temp ?? 35) * 10) / 10;
+          const lim = (v) => q4(clamp(Math.round(v / step) * step, a.min_temp ?? 5, a.max_temp ?? 35));
           const d = +b.dataset.d * step;
           if (a.temperature == null) {
             if (a.target_temp_low == null || a.target_temp_high == null) return;
@@ -537,16 +549,16 @@ class MaestroThermostatCard extends HTMLElement {
             const v = { low: lim(base.low + d), high: lim(base.high + d) };
             row._v = v;
             row.querySelector('.tt').textContent = `${fmtT(v.low)}–${fmtT(v.high)}`;
-            clearTimeout(row._t);
-            row._t = setTimeout(() => { this._hass.callService('climate', 'set_temperature', { entity_id: id, target_temp_low: v.low, target_temp_high: v.high }).catch(quietErr); row._t = null; }, 600);
+            row._t = true;
+            this._defer(`row:${id}`, 600, () => { row._t = null; this._hass.callService('climate', 'set_temperature', { entity_id: id, target_temp_low: v.low, target_temp_high: v.high }).catch(quietErr); });
             return;
           }
           const base = row._t ? row._v : +a.temperature;
           const v = lim(base + d);
           row._v = v;
           row.querySelector('.tt').textContent = `${fmtT(v)}°`;
-          clearTimeout(row._t);
-          row._t = setTimeout(() => { this._hass.callService('climate', 'set_temperature', { entity_id: id, temperature: v }).catch(quietErr); row._t = null; }, 600);
+          row._t = true;
+          this._defer(`row:${id}`, 600, () => { row._t = null; this._hass.callService('climate', 'set_temperature', { entity_id: id, temperature: v }).catch(quietErr); });
         };
       });
       row.querySelector('.tpw').onclick = () => {
@@ -555,7 +567,7 @@ class MaestroThermostatCard extends HTMLElement {
         const open = box.hidden;
         this._els.panel.querySelectorAll('.tmodes').forEach((x) => { x.hidden = true; });
         if (!open) return;
-        const modes = (st.attributes.hvac_modes || ['off', 'heat', 'cool']).filter((x) => x !== 'dry').sort((x, y) => (x === 'off' ? -1 : y === 'off' ? 1 : 0));
+        const modes = (st.attributes.hvac_modes || ['off', 'heat', 'cool']).filter((x) => CARD_MODES.includes(x)).sort((x, y) => (x === 'off' ? -1 : y === 'off' ? 1 : 0));
         box.innerHTML = modes.map((md) => { const mi = modeInfo(md, this._config); return `<button class="tmode ${md === st.state ? 'on' : ''}" data-m="${esc(md)}" style="--c:${mi.color};--cb:${withAlpha(mi.color, 0.2)}">${svg(mi.icon)}${esc(mi.label)}</button>`; }).join('');
         box.hidden = false;
         box.querySelectorAll('[data-m]').forEach((b) => {

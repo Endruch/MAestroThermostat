@@ -1,8 +1,7 @@
-import { svg, clamp } from '../core/maestro-core.js?v=2026.12.0';
+import { svg, clamp } from '../core/maestro-core.js?v=2026.12.1';
 
 const T_STYLE = `
 ha-card.thermo{min-height:0}
-/* the blurred panel ignores the card's clipping in Chrome: give it the card's rounding */
 .thermo>.panel{border-radius:var(--ha-card-border-radius,24px)}
 .t-content{flex-direction:row;align-items:stretch;padding:16px 0 14px;height:176px;box-sizing:border-box}
 .t-left{flex:none;width:var(--t-left,210px);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;box-sizing:border-box;padding:0 12px}
